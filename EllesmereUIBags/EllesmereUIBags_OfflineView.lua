@@ -37,14 +37,6 @@ local function GetFont() return EUI.GetFontPath("bags") end
 local SetFont = ns.SetBagFont
 local Hex = Offline.ClassHex
 
--- how old a save is, "3 days ago" style
-local function Age(t)
-    if type(t) ~= "number" then return nil end
-    local s = math.max(time() - t, 0)
-    if s < 60 then return EllesmereUI.L("just now") end
-    return EllesmereUI.Lf("%1$s ago", SecondsToTime(s, false, false, 1))
-end
-
 -------------------------------------------------------------------------------
 --  views: one per window. v.key is the picked alt (nil = this character),
 --  v.mode is what the panel shows ("bags" | "bank" | nil).
@@ -96,6 +88,15 @@ end
 -- the alt whose bags are showing (nil if it's this character)
 function ns.OfflineAlt() return AltKey(bagsView) end
 
+local Gold  -- below
+-- the bags footer while an alt shows: their saved currencies and gold
+-- (nil when it's this character)
+function ns.OfflineAltFooter()
+    if not AltKey(bagsView) then return nil end
+    local c = Offline.Char(bagsView.key)
+    return type(c.currency) == "table" and c.currency or _emptyP, Gold({ key = bagsView.key })
+end
+
 -- the search the game has applied (both windows share it), lower-cased
 local function Query()
     return (EUI_Bags._appliedSearch or ""):lower()
@@ -127,7 +128,7 @@ end
 local function AskForget(c)
     EUI:ShowConfirmPopup({
         title       = "Delete Saved Data",
-        message     = EllesmereUI.Lf("Delete %1$s's saved bags and bank? They are saved again the next time you log in on that character.", c.name),
+        message     = EllesmereUI.Lf("Delete %1$s's saved data from Syndicator? It is saved again the next time you log in on that character.", c.name),
         confirmText = "Delete",
         cancelText  = "Cancel",
         onConfirm   = function()
@@ -166,10 +167,12 @@ local function OpenPicker(v, owner)
     EUI.ShowContextMenu(owner, items, { below = true, fontKey = "bags" })
 end
 
-local function CreatePickerButton(v, header)
+-- a small square icon button, the alt button's look (also the bags' visibility
+-- button). icon: a texture path; atlas: forever's icon when it has one
+function ns.SmallIconButton(parent, icon, atlas, tip, onClick)
     local forever = ns.BagsForever()
-    local scale = header:GetParent()._foreverBagFrameScale or 1
-    local button = CreateFrame("Button", nil, header)
+    local scale = parent:GetParent()._foreverBagFrameScale or 1
+    local button = CreateFrame("Button", nil, parent)
     button:SetSize(20 * scale, 20 * scale)
 
     local bg
@@ -188,31 +191,38 @@ local function CreatePickerButton(v, header)
         EUI.MakeBorder(button, 1, 1, 1, 0.15, EUI.PP)
     end
 
-    local icon = button:CreateTexture(nil, "OVERLAY")
-    if forever and C_Texture.GetAtlasInfo("socialqueuing-icon-group") then
-        icon:SetAtlas("socialqueuing-icon-group")
-        icon:SetDesaturated(true)
-        icon:SetSize(15 * scale, 13 * scale)
+    local tex = button:CreateTexture(nil, "OVERLAY")
+    if forever and atlas and C_Texture.GetAtlasInfo(atlas) then
+        tex:SetAtlas(atlas)
+        tex:SetDesaturated(true)
+        tex:SetSize(15 * scale, 13 * scale)
     else
-        icon:SetTexture("Interface\\AddOns\\EllesmereUI\\media\\icons\\eui-person.png")
-        icon:SetSize(14 * scale, 14 * scale)
+        tex:SetTexture(icon)
+        tex:SetSize(14 * scale, 14 * scale)
     end
-    if forever then icon:SetVertexColor(1, 0.86, 0.63) end
-    icon:SetPoint("CENTER")
-    icon:SetAlpha(0.8)
+    if forever then tex:SetVertexColor(1, 0.86, 0.63) end
+    tex:SetPoint("CENTER")
+    tex:SetAlpha(0.8)
+    button.icon = tex
 
-    button:SetScript("OnClick", function(self) OpenPicker(v, self) end)
+    button:SetScript("OnClick", onClick)
     button:SetScript("OnEnter", function(self)
-        icon:SetAlpha(1)
+        tex:SetAlpha(1)
         if bg then bg:SetColorTexture(1, 1, 1, 0.14) end
-        EUI.ShowWidgetTooltip(self, EllesmereUI.L("Choose an alt"))
+        EUI.ShowWidgetTooltip(self, tip())
     end)
     button:SetScript("OnLeave", function()
-        icon:SetAlpha(0.8)
+        tex:SetAlpha(0.8)
         if bg then bg:SetColorTexture(1, 1, 1, 0.06) end
         EUI.HideWidgetTooltip()
     end)
     return button
+end
+
+local function CreatePickerButton(v, header)
+    return ns.SmallIconButton(header, "Interface\\AddOns\\EllesmereUI\\media\\icons\\eui-person.png",
+        "socialqueuing-icon-group", function() return EllesmereUI.L("Choose an alt") end,
+        function(self) OpenPicker(v, self) end)
 end
 
 -- title: the window's title font string, count: the item count next to it
@@ -224,37 +234,59 @@ local function SyncTitle(v, title, count)
     end
     local p = v.pick
     if p then p.btn:SetShown(on) end
+    -- the bags' customization cog leads, the alt button after it
+    local hdr = title:GetParent()
+    local cog = v == bagsView and ns.CustomizeButton and ns.CustomizeButton(hdr)
+    local lead = {}
+    if cog then lead[1] = cog end
+    if on then lead[#lead + 1] = p.btn end
     if on then
         local c = Offline.Char(ShownKey(v))
         local name = (c and c.name) or UnitName("player") or ""
         local class = (c and c.class) or select(2, UnitClass("player"))
-        title:SetText(v.word(Hex(class) .. name .. "|r"))
+        local text = v.word(Hex(class) .. name .. "|r")
+        -- an alt gets a dim "(Alt)" in front, the grey of the slot count
+        if AltKey(v) then text = "|cff999999" .. EllesmereUI.L("(Alt)") .. "|r " .. text end
+        title:SetText(text)
     else
         title:SetText(v.plain())
     end
-    local hdr = title:GetParent()
     if hdr._foreverTitleY then
-        if on then p.btn:SetPoint("LEFT", hdr, "TOPLEFT", 55, hdr._foreverControlsY) end
-        title:SetPoint("LEFT", hdr, "TOPLEFT", on and 83 or 55, hdr._foreverTitleY)
+        local x = 55
+        for _, btn in ipairs(lead) do
+            btn:ClearAllPoints()
+            btn:SetPoint("LEFT", hdr, "TOPLEFT", x, hdr._foreverControlsY)
+            x = x + 28
+        end
+        title:SetPoint("LEFT", hdr, "TOPLEFT", x, hdr._foreverTitleY)
         return
     end
 
     count:ClearAllPoints()
-    -- the button takes the title's spot (bags shift it for the sidebar arrow), the title goes after
+    -- the buttons take the title's spot (bags shift it for the sidebar arrow), the title goes after
     local pt, rel, relPt, x, y = title:GetPoint(1)
-    if p and rel ~= p.btn then p.base = { pt, rel, relPt, x, y } end
-    if not on then
-        if p and p.base then
+    if rel ~= cog and not (p and rel == p.btn) then v.titleBase = { pt, rel, relPt, x, y } end
+    local base = v.titleBase
+    if not lead[1] then
+        if base then
             title:ClearAllPoints()
-            title:SetPoint(unpack(p.base))
+            title:SetPoint(unpack(base))
         end
         count:SetPoint("LEFT", title, "RIGHT", 8, 0)
         return
     end
-    p.btn:ClearAllPoints()
-    p.btn:SetPoint("LEFT", p.base[2], p.base[3], p.base[4], p.base[5])
+    local prev
+    for _, btn in ipairs(lead) do
+        btn:ClearAllPoints()
+        if prev then
+            btn:SetPoint("LEFT", prev, "RIGHT", 4, 0)
+        else
+            btn:SetPoint("LEFT", base[2], base[3], base[4], base[5])
+        end
+        prev = btn
+    end
     title:ClearAllPoints()
-    title:SetPoint("LEFT", p.btn, "RIGHT", 8, 0)
+    title:SetPoint("LEFT", prev, "RIGHT", 8, 0)
     count:SetPoint("LEFT", title, "RIGHT", 8, 0)
 end
 
@@ -267,7 +299,7 @@ EUI_Bags:HookScript("OnHide", function()
 end)
 
 -------------------------------------------------------------------------------
---  the panel: a bar (bank/warband, saved time, gold) over a scrolling grid
+--  the panel: a bar (bank/warband, gold) over a scrolling grid
 -------------------------------------------------------------------------------
 local function TabButton(v, text, key)
     local b = CreateFrame("Button", nil, v.bar)
@@ -364,11 +396,6 @@ local function Build(v)
     end)
     moneyHit:SetScript("OnLeave", function() EUI.HideWidgetTooltip() end)
 
-    v.info = bar:CreateFontString(nil, "OVERLAY")
-    SetFont(v.info, 11)
-    v.info:SetTextColor(0.6, 0.6, 0.6)
-    v.info:SetJustifyH("RIGHT")
-
     local scroll = CreateFrame("ScrollFrame", nil, panel)
     scroll:SetPoint("TOPLEFT", 0, -BAR_H)
     scroll:SetPoint("BOTTOMRIGHT")
@@ -424,10 +451,18 @@ local function Slot(v, i)
     ns.SizeSlot(b)
     b.icon = b:CreateTexture(nil, "ARTWORK")
     b.icon:SetAllPoints()
+    -- an empty slot's backdrop (onebag / multibag)
+    b.emptyBg = b:CreateTexture(nil, "BACKGROUND", nil, 1)
+    b.emptyBg:SetAllPoints()
+    ns.SetSlotBackgroundTexture(b.emptyBg, false)
+    b.emptyBg:Hide()
     b.Count = b:CreateFontString(nil, "OVERLAY")
     b.Count:SetPoint("BOTTOMRIGHT", -2, 2)
     b.Level = b:CreateFontString(nil, "OVERLAY")
     b.Level:SetPoint("TOPLEFT", 1, -1)
+    -- fonts up front: an empty slot clears these before any item has set them
+    EUI.ApplyIconTextFont(b.Count, GetFont(), BP().bagCountFontSize or 11, "bags")
+    b.Level:SetFont(GetFont(), BP().itemlevelFontSize or 12, EUI.SlugFlag("OUTLINE, SLUG"))
     local hl = b:CreateTexture(nil, "HIGHLIGHT")
     hl:SetAllPoints()
     hl:SetColorTexture(1, 1, 1, 0.08)
@@ -461,27 +496,26 @@ end
 -------------------------------------------------------------------------------
 --  content
 -------------------------------------------------------------------------------
--- the containers behind the view, when they were saved, and the saved list
--- they come from (its revision says when they changed)
+-- the containers behind the view and the list they come from (its revision
+-- says when they changed). nil when Syndicator has nothing for it yet
 local function Containers(v)
-    local list, saved
+    local list
     local kind, i = TabKind(v)
     if v.mode == "bank" and kind == "warband" then
-        local w = Offline.Warband()
-        list, saved = w.tabs, w.time
+        list = Offline.Warband().tabs
     else
         local c = Offline.Char(ShownKey(v))
         if not c then return nil end
-        if v.mode == "bags" then return c.bags, c.bagsTime, c.bags end
-        list, saved = c.bank, c.bankTime
+        list = v.mode == "bags" and c.bags or c.bank
     end
+    if #list == 0 then return nil end
     -- one tab picked in the bank window's sidebar: the view keeps one wrapper so the memo holds
-    if i and v.mode == "bank" and type(list) == "table" and list[i] then
+    if i and v.mode == "bank" and list[i] then
         local one = v.one or {}
         v.one, one[1] = one, list[i]
-        return one, saved, list
+        return one, list
     end
-    return list, saved, list
+    return list, list
 end
 
 -- category edits bump this, so the memo and a paint know the grouping moved.
@@ -586,7 +620,7 @@ local function Classified(list, bags, src)
                 local _, _, _, _, instIcon, classID = GetItemInfoInstant(id or str)
                 items[#items + 1] = {
                     str = str, id = id, name = name, lower = name:lower(), q = q or 1,
-                    icon = icon or instIcon, cat = idx, reagent = reagentShortcut,
+                    icon = icon or instIcon, cat = idx, reagent = reagentShortcut, pos = pos, slot = slot,
                     n = (t.counts and t.counts[slot]) or 1,
                     gear = classID == ITEM_CLASS_WEAPON or classID == ITEM_CLASS_ARMOR,
                 }
@@ -669,9 +703,26 @@ local function Group(items, categoryIndex)
     return groups
 end
 
+-- an empty slot, as the live onebag draws one
+local EMPTY = {}
+local function PaintEmpty(b)
+    b.str = nil
+    b.icon:Hide()
+    b.Count:SetText("")
+    b.Level:SetText("")
+    b.emptyBg:Show()
+    ns.PaintSlotBackground(b.emptyBg, 0.35)
+    b._r, b._g, b._b = 0, 0, 0
+    ns.SetInsetBorderColor(b, 0, 0, 0, 0.3)
+    b:Show()
+end
+
 local function PaintSlot(b, it)
+    if it == EMPTY then return PaintEmpty(b) end
     local z = BP().bagItemIconZoom or 0.08
     b.str = it.str
+    b.emptyBg:Hide()
+    b.icon:Show()
     b.icon:SetTexture(it.icon or 134400)
     b.icon:SetTexCoord(z, 1 - z, z, 1 - z)
     EUI.ApplyIconTextFont(b.Count, GetFont(), BP().bagCountFontSize or 11, "bags")
@@ -694,6 +745,8 @@ end
 -- readout that keeps its spot while it is hidden)
 local function PaintGold(v, gold)
     local money, bar = v.money, v.bar
+    -- the bags footer shows the alt's own gold, so the bar only shows the warbank's
+    if v == bagsView and not (v.mode == "bank" and TabKind(v) == "warband") then gold = nil end
     money:ClearAllPoints()
     local ref = v.goldRef and v.goldRef()
     local dx = -10
@@ -709,29 +762,73 @@ local function PaintGold(v, gold)
     else
         money:Hide()
     end
-    v.info:ClearAllPoints()
-    if money:IsShown() then
-        v.info:SetPoint("RIGHT", money, "LEFT", -14, 0)
-    else
-        v.info:SetPoint("RIGHT", bar, "RIGHT", dx, 0)
-    end
 end
 
--- the gold for whoever's showing (the gold ledger keeps everyone's)
-local function Gold(v)
+-- the gold for whoever's showing: live for this character and the warbank,
+-- Syndicator's for an alt
+Gold = function(v)
     local GL = EUI.GetGoldLedger()
     if v.mode == "bank" and TabKind(v) == "warband" then return GL.WarbandMoney() end
     local key = ShownKey(v)
     if key == Offline.CurrentKey() then return GL.Money() end
-    -- The roster keys by GUID; an entry from an older build by "Name-Realm".
     local c = Offline.Char(key)
-    local money = c and c.guid and GL.MoneyOf(c.guid) or nil
-    if money == nil then money = GL.MoneyOf(key) end
-    return money
+    return c and c.money
+end
+
+-- onebag (-1) and multibag (-2) for an alt: their bags in slot order, empty
+-- slots too, like the live views. a search shows just the matches
+local function SlotGroups(list, items, multi, query)
+    local at = {}
+    for _, it in ipairs(items) do
+        local p = at[it.pos]
+        if not p then p = {}; at[it.pos] = p end
+        p[it.slot] = it
+    end
+    local groups, main = {}, nil
+    for pos, t in ipairs(list) do
+        if type(t) == "table" then
+            local g
+            if pos == 6 then
+                g = { kind = "reagent", items = {}, filled = 0, total = 0 }
+                groups[#groups + 1] = g
+            elseif multi then
+                local name = pos == 1 and EllesmereUI.L("Backpack") or t.bag or EllesmereUI.Lf("Bag %d", pos - 1)
+                g = { kind = "bag", name = name, items = {}, filled = 0, total = 0 }
+                groups[#groups + 1] = g
+            else
+                if not main then
+                    main = { kind = "main", items = {}, filled = 0, total = 0 }
+                    groups[#groups + 1] = main
+                end
+                g = main
+            end
+            local here = at[pos] or _emptyP
+            for slot = 1, t.size or 0 do
+                local it = here[slot]
+                g.total = g.total + 1
+                if type(t.items) == "table" and t.items[slot] then g.filled = g.filled + 1 end
+                if it then
+                    g.items[#g.items + 1] = it
+                elseif query == "" then
+                    g.items[#g.items + 1] = EMPTY
+                end
+            end
+        end
+    end
+    for _, g in ipairs(groups) do
+        if g.kind == "main" then
+            g.label = EllesmereUI.Lf("Main Bags (%d / %d)", g.filled, g.total)
+        elseif g.kind == "reagent" then
+            g.label = EllesmereUI.Lf("Reagent Bag (%d / %d)", g.filled, g.total)
+        else
+            g.label = g.name .. " (" .. g.filled .. " / " .. g.total .. ")"
+        end
+    end
+    return groups
 end
 
 -- everything the grid draws from; the same signature twice means nothing moved.
--- gold and the saved time are painted on their own, outside it
+-- gold is painted on its own, outside it
 local function Signature(v, list, src, query)
     local p = BP()
     local sel, group = ns.GetSelection()
@@ -761,18 +858,17 @@ Paint = function(v, force)
     if not (v.panel and v.panel:IsShown()) then return end
     local query = Query()
     local filter, reagent = Filter(v)
-    local list, saved, src = Containers(v)
-    -- saved time and gold on the bar, every time (cheap; they change on every loot)
-    local age = Age(saved)
-    v.info:SetText(age and EllesmereUI.Lf("Saved %1$s", age) or "")
-    PaintGold(v, Gold(v))
+    local list, src = Containers(v)
+    -- gold on the bar, every time (cheap; it changes on every loot)
     local sig = Signature(v, list, src, query)
     if not force and sig == v.sig then
+        PaintGold(v, Gold(v))
         PaintCount(v)
         return
     end
     v.sig = sig
     PaintTabs(v)
+    PaintGold(v, Gold(v))
 
     local width = v.panel:GetWidth()
     local cols = math.max(math.floor((width - PAD * 2 - 10) / (SLOT_SIZE + SPACING)), 1)
@@ -781,9 +877,16 @@ Paint = function(v, force)
     local titleSize = BP().bagCatTitleSize or 11
 
     local items, used, total = Collect(list, v.mode == "bags", query, filter, reagent, src)
-    local y, shown, nh = -6, 0, 0
+    local y, shown, nh, nItems = -6, 0, 0, 0
+    local sel = ns.GetSelection()
+    local slotView = v.mode == "bags" and (sel == -1 or sel == -2)
     if list then
-        local groups = Group(items, reagent)
+        local groups
+        if slotView then
+            groups = SlotGroups(list, items, sel == -2, query)
+        else
+            groups = Group(items, reagent)
+        end
         -- onebank / onewarbank: everything in one block, no headers
         if v.mode == "bank" and select(3, TabKind(v)) then
             local all = {}
@@ -793,18 +896,19 @@ Paint = function(v, force)
             groups = { { items = all } }
         end
         for _, g in ipairs(groups) do
-            if g.name then
+            if g.name or g.label then
                 nh = nh + 1
                 local h = Head(v, nh)
                 SetFont(h.label, titleSize)
                 h:ClearAllPoints()
                 h:SetPoint("TOPLEFT", PAD + 5, y)
                 h:SetWidth(gridW)
-                h.label:SetText(g.name .. " (" .. #g.items .. ")")
+                h.label:SetText(g.label or (g.name .. " (" .. #g.items .. ")"))
                 h:Show()
                 y = y - 22
             end
             for i, it in ipairs(g.items) do
+                if it ~= EMPTY then nItems = nItems + 1 end
                 shown = shown + 1
                 local b = Slot(v, shown)
                 b:ClearAllPoints()
@@ -830,7 +934,7 @@ Paint = function(v, force)
         else
             empty = EllesmereUI.L("This character's bank hasn't been saved yet. Visit a banker on this character.")
         end
-    elseif shown == 0 then
+    elseif nItems == 0 and not (slotView and shown > 0) then
         empty = query ~= "" and EllesmereUI.L("No items match your search.") or EllesmereUI.L("No Items")
     end
     v.empty:SetText(empty or "")
@@ -839,7 +943,7 @@ Paint = function(v, force)
     -- slots in the window header
     local text = ""
     if list and filter then
-        text = EllesmereUI.Lf("%d Items", shown)
+        text = EllesmereUI.Lf("%d Items", nItems)
     elseif list then
         text = EllesmereUI.Lf("%d / %d Slots", used, total)
     end
@@ -936,14 +1040,11 @@ function ns.BankOfflineUp() return bankView.mode ~= nil end
 function ns.OfflinePanel(sidebarW)
     local hdr = EUI_Bags.Header
     -- off: nothing to do unless it was on earlier and needs tidying up
+    SyncTitle(bagsView, hdr and hdr.title, hdr and hdr.itemCount)
     if not Offline.Enabled() then
-        if bagsView.pick or bagsView.mode then
-            SyncTitle(bagsView, hdr and hdr.title, hdr and hdr.itemCount)
-            Place(bagsView, nil)
-        end
+        if bagsView.mode then Place(bagsView, nil) end
         return
     end
-    SyncTitle(bagsView, hdr and hdr.title, hdr and hdr.itemCount)
     local mode
     if ns.GetSelection() == BANK_VIEW then
         mode = "bank"

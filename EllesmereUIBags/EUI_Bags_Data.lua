@@ -125,7 +125,12 @@ do
     local cache = {}
     local cacheCount = 0
     PreCacheSortFields = function(items)
+        -- each item's category Sort By (bagCategorySort, by category key)
+        local sortMap = BP().bagCategorySort
+        local cats = sortMap and EUI_CategoryManager and EUI_CategoryManager:GetCategories()
         for _, d in ipairs(items) do
+            local c = cats and d.categoryIndex and cats[d.categoryIndex]
+            d._sortMode = c and sortMap[c._defaultName] or nil
             if d.itemLink and not d._sortCached then
                 local c = cache[d.itemLink]
                 if not c then
@@ -162,7 +167,23 @@ do
     end
 end
 
+local function StackOf(d) return d._mergedCount or (d.info and d.info.stackCount) or 1 end
+
 local function VisualSortCompare(a, b)
+    -- a category's own Sort By comes first among its items
+    local mode = a._sortMode
+    if mode and mode == b._sortMode and a.categoryIndex == b.categoryIndex then
+        if mode == "name" then
+            if a._sortName ~= b._sortName then return a._sortName < b._sortName end
+        elseif mode == "quality" then
+            if a._sortQuality ~= b._sortQuality then return a._sortQuality > b._sortQuality end
+        elseif mode == "ilvl" then
+            if a._sortIlvl ~= b._sortIlvl then return a._sortIlvl > b._sortIlvl end
+        elseif mode == "count" then
+            local ac, bc = StackOf(a), StackOf(b)
+            if ac ~= bc then return ac > bc end
+        end
+    end
     -- Gear sort: track (descending) > ilvl (descending) -- only for gear categories
     if a._sortGear and b._sortGear then
         if a._sortTrackRank ~= b._sortTrackRank then return a._sortTrackRank > b._sortTrackRank end

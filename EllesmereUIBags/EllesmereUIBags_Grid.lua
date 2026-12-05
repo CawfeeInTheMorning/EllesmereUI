@@ -1317,6 +1317,11 @@ function ns.RenderGridView(tempItems, displayItems, emptySlots, child, columns, 
                 useSlotNest, useExpNest = mode == "slot" and armorySlotGrouping, mode == "exp"
             end
 
+            -- the label in its color: a group's, else its category's
+            local tintCat = assignCatIdx and EUI_CategoryManager:GetCategories()[assignCatIdx]
+            local tinted = ns.TintText(label, (not tintCat or tintCat.groupName == sectionName)
+                and "group:" .. sectionName or tintCat._defaultName)
+
             -- Compact: the collector draws this section (EllesmereUIBags_Compact.lua)
             if compactOn then
                 local assignKey
@@ -1326,7 +1331,7 @@ function ns.RenderGridView(tempItems, displayItems, emptySlots, child, columns, 
                 end
                 local kind = (showPinAdd and "pinned") or (alwaysShow and "recent")
                     or (useSlotNest and "slot") or (useExpNest and "exp") or "flat"
-                ns.CompactBagsSection(label, sectionItems, kind, assignKey, nil, nil, reagentSection, holdKey)
+                ns.CompactBagsSection(tinted, sectionItems, kind, assignKey, nil, nil, reagentSection, holdKey)
                 return
             end
 
@@ -1336,7 +1341,7 @@ function ns.RenderGridView(tempItems, displayItems, emptySlots, child, columns, 
             hdr:ClearAllPoints()
             hdr:SetPoint("TOPLEFT", child, "TOPLEFT", startX, curY)
             hdr:SetWidth(gridW)
-            hdr._label:SetText(label .. " (" .. itemCount .. ")")
+            hdr._label:SetText(tinted .. " (" .. itemCount .. ")")
             -- Pinned / Recent: their hint shows while the label is hovered
             if showPinAdd then
                 ns.SetHeaderHint(hdr, EllesmereUI.L("Middle Click to Add or Remove"))
@@ -1826,7 +1831,7 @@ function ns.RenderGridView(tempItems, displayItems, emptySlots, child, columns, 
 
                 if compactOn then
                     local aKey = EUI_CategoryManager:CanAssignToCategory(mi) and memberCat and memberCat._defaultName or nil
-                    ns.CompactBagsSection(memberCat and memberCat.name or "?", memberItems,
+                    ns.CompactBagsSection(memberCat and ns.TintText(memberCat.name, memberCat._defaultName) or "?", memberItems,
                         memberNest and "slot" or "flat", aKey, nil, nil, nil, holdKey)
                 else
                 headerIdx = headerIdx + 1
@@ -1835,7 +1840,7 @@ function ns.RenderGridView(tempItems, displayItems, emptySlots, child, columns, 
                 hdr:ClearAllPoints()
                 hdr:SetPoint("TOPLEFT", child, "TOPLEFT", startX, curY)
                 hdr:SetWidth(gridW)
-                hdr._label:SetText((memberCat and memberCat.name or "?") .. " (" .. #memberItems .. ")")
+                hdr._label:SetText((memberCat and ns.TintText(memberCat.name, memberCat._defaultName) or "?") .. " (" .. #memberItems .. ")")
                 hdr:Show()
                 curY = curY - 22
 
@@ -1943,7 +1948,7 @@ function ns.RenderGridView(tempItems, displayItems, emptySlots, child, columns, 
                 hdr:ClearAllPoints()
                 hdr:SetPoint("TOPLEFT", child, "TOPLEFT", startX, curY)
                 hdr:SetWidth(gridW)
-                hdr._label:SetText(headerName .. " (" .. #displayItems .. ")")
+                hdr._label:SetText(ns.TintText(headerName, selCat._defaultName) .. " (" .. #displayItems .. ")")
                 -- Pinned / Recent: their hint shows while the label is hovered
                 if selCat and selCat.isPinned then
                     ns.SetHeaderHint(hdr, EllesmereUI.L("Middle Click to Add or Remove"))
@@ -1980,7 +1985,7 @@ function ns.RenderGridView(tempItems, displayItems, emptySlots, child, columns, 
                 elseif selCat and selCat.isRecent then
                     hint = EllesmereUI.L("Extra quickview display, your items are also in their category")
                 end
-                ns.CompactBagsSection(headerName or "", displayItems, useSlotNest and "slot" or "flat", aKey, true, hint, selCat and selCat.isReagentBag, holdKey)
+                ns.CompactBagsSection(selCat and ns.TintText(headerName, selCat._defaultName) or headerName or "", displayItems, useSlotNest and "slot" or "flat", aKey, true, hint, selCat and selCat.isReagentBag, holdKey)
             elseif useSlotNest then
                 local expSubIdx = 0
                 local buckets = BuildSlotBuckets(displayItems)

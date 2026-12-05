@@ -56,6 +56,7 @@ local BAGS_DEFAULTS = {
         bagShowQuickIcon      = false,   -- Quick Actions: dim all but items a spell works on; click or Alt-click casts it
         bagShowSortIcon       = true,
         bagShowKeyringIcon    = false,   -- WoW Forever only: opens the keyring above the icon
+        bagShowKeyring        = false,   -- WoW Forever only: the Keyring category in the bags
         bagSortToBottom       = false,
         -- Show Coins: the coins the gold summary shows, "gold" | "silver" (gold and silver) |
         -- "copper" (all three); Gold and Silver on WoW Forever
@@ -74,7 +75,6 @@ local BAGS_DEFAULTS = {
         bankCompactView       = false,  -- reload to apply; bankListView wins when both are set
         bagArmoryGroupBySlot  = false,
         bagCompactArmorySlotGroups = false,
-        bagHideAddCategory    = false,
         bagBgOpacity          = 100,     -- background opacity for bags and bank (bagBgColor / bagSlotBgColor: nil = default)
         bagWindowLocked       = false,   -- footer lock icon: no resizing or moving
         bankWindowLocked      = false,

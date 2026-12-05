@@ -3677,9 +3677,9 @@ function BuildBankSidebar()
         -- and lends its group no icon
         local dc = BP().bagDisabledCategories
         for _, cat in ipairs(cats) do
-            -- Pinned / Recent / Reagent Bag / Special Bags are bag-side concepts with
+            -- Pinned / Recent / Reagent Bag / Special Bags / Keyring are bag-side concepts with
             -- no bank equivalent; ClassifyItem never routes bank items to them anyway.
-            if not (cat.isPinned or cat.isRecent or cat.isReagentBag or cat.isSpecialBag) then
+            if not (cat.isPinned or cat.isRecent or cat.isReagentBag or cat.isSpecialBag or cat.isKeyring) then
                 if cat.groupName then
                     if not renderedGroups[cat.groupName] then
                         renderedGroups[cat.groupName] = true
@@ -3899,8 +3899,6 @@ eventFrame:SetScript("OnEvent", function(_, event)
             EUI_Bank:RefreshBank()
             if RefreshBankBags then RefreshBankBags() end
             EUI_Bank:UpdateFooterGold()
-            -- Money data is ready once the tabs are: the open event can land before it.
-            EUI.GetGoldLedger().RecordWarband()
         end)
 
     elseif event == "BANKFRAME_CLOSED" then

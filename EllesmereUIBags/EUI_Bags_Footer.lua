@@ -34,6 +34,10 @@ local function FormatNumberWithCommas(num)
 end
 
 local WARBANK_GOLD_R, WARBANK_GOLD_G, WARBANK_GOLD_B = 1, 0.8, 0.5
+-- the middle of the footer's bottom row: the money and the currencies are
+-- centred on it
+local ROW_MID = FOOTER_H / 2
+I.FOOTER_MID = ROW_MID
 
 -- Relaxed Animations: the footer's gold counts up or down to a change heard
 -- as PLAYER_MONEY (a sale or a purchase), from the gold on the text, and lands
@@ -76,26 +80,34 @@ end
 
 -- event: the ledger's event when a money change repaints (nil for a refresh)
 local function UpdateBagMoneyDisplay(event)
-    if not EUI_Bags.Money then return end
-    MoneyFrame_UpdateMoney(EUI_Bags.Money)
+    local money = EUI_Bags.Money
+    if not money then return end
+    -- an alt's bags show their saved gold (static until this character's comes back)
+    local altQty, altGold
+    if ns.OfflineAltFooter then altQty, altGold = ns.OfflineAltFooter() end
+    local alt = altQty ~= nil
+    if alt then
+        if not money._static then money._static = true; MoneyFrame_SetType(money, "STATIC") end
+        MoneyFrame_Update(money, altGold or 0)
+    else
+        if money._static then money._static = nil; MoneyFrame_SetType(money, "PLAYER") end
+        MoneyFrame_UpdateMoney(money)
+    end
     local goldBtn = _G["EUI_BagMoneyFrameGoldButton"]
     if goldBtn then
         local txt = goldBtn:GetFontString()
         if txt then
+            local amount = GoldLedger.Money() or 0
+            if alt then amount = altGold end
             local M = ns._motion
-            if M then
-                PaintGold(M, txt, math.floor((GoldLedger.Money() or 0) / 10000), event == "PLAYER_MONEY")
+            if M and not alt then
+                PaintGold(M, txt, math.floor(amount / 10000), event == "PLAYER_MONEY")
             else
-                txt:SetText(FormatNumberWithCommas(math.floor((GoldLedger.Money() or 0) / 10000)))
+                txt:SetText(amount and FormatNumberWithCommas(math.floor(amount / 10000)) or "?")
             end
         end
     end
-end
-
-local function ResetAllGoldData()
-    GoldLedger.Reset()
-    GoldLedger.RecordCharacter()
-    GoldLedger.RecordWarband()
+    if ns.ApplyCoins then ns.ApplyCoins("EUI_BagMoneyFrame") end
 end
 
 -- Ledger callback: repaint the money readouts after every recorded change.
@@ -143,12 +155,6 @@ local function GetGoldTooltip()
     title:SetText(EllesmereUI.L("Gold Summary"))
     f._title = title
 
-    local hint = f:CreateFontString(nil, "OVERLAY")
-    hint:SetFont("Fonts\\FRIZQT__.TTF", 10, "")
-    hint:SetTextColor(1, 0.4, 0.4, 1)
-    hint:SetText(EllesmereUI.L("Ctrl + Right-Click: Reset all data"))
-    f._hint = hint
-
     _goldTT = f
     return f
 end
@@ -159,7 +165,6 @@ local function EnsureGoldRows(count, cols)
     local fontFlags = (EllesmereUI.GetFontOutlineFlag("bags")) or ""
     local tt = GetGoldTooltip()
     tt._title:SetFont(fontPath, 11, fontFlags)
-    tt._hint:SetFont(fontPath, 10, fontFlags)
     for i = 1, count do
         local row = _goldTTRows[i]
         if not row then
@@ -217,7 +222,6 @@ end
 local function ShowGoldTooltip(anchor)
     if not GoldLedger.IsTracking() then return end
 
-    local ledger = GoldLedger.Data()
     local totalGold = 0
     local charList = {}
     for charID, data in pairs(GoldLedger.Chars()) do
@@ -226,7 +230,7 @@ local function ShowGoldTooltip(anchor)
     end
     table.sort(charList, function(a, b) return (a.data.name or a.id) < (b.data.name or b.id) end)
 
-    local warbandGold = ledger.warband and ledger.warband.money
+    local warbandGold = GoldLedger.WarbandMoney()
     -- An empty warband bank gets no row, as on the Data Bars Gold block.
     if warbandGold and warbandGold <= 0 then warbandGold = nil end
     if warbandGold then
@@ -291,12 +295,7 @@ local function ShowGoldTooltip(anchor)
         end
     end
 
-    local lastRowY = titleTop + (rowCount - 1) * GOLD_ROW_H + 4 + GOLD_ROW_H + 6
-    tt._hint:ClearAllPoints()
-    tt._hint:SetPoint("TOPLEFT", tt, "TOPLEFT", GOLD_PAD, -lastRowY)
-    local hintW = (tt._hint:GetStringWidth() or 0) + GOLD_PAD * 2
-    if hintW > totalW then totalW = hintW end
-    local totalH = lastRowY + (tt._hint:GetStringHeight() or 10) + GOLD_PAD
+    local totalH = titleTop + (rowCount - 1) * GOLD_ROW_H + 4 + GOLD_ROW_H + GOLD_PAD
 
     tt:SetSize(totalW, totalH)
     -- The game tooltip's Font Size Scale, as the whole summary's scale.
@@ -317,7 +316,7 @@ local function PositionBagMoney(inset)
     if footer._coinBox then
         money:SetPoint("RIGHT", footer._coinBox, "RIGHT", -inset, 0)
     else
-        money:SetPoint("BOTTOMRIGHT", footer, "BOTTOMRIGHT", -inset, 7)
+        money:SetPoint("RIGHT", footer, "BOTTOMRIGHT", -inset, ROW_MID)
     end
 end
 
@@ -359,12 +358,6 @@ local function CreateFooter()
 
     moneyHitbox:SetScript("OnEnter", function(self) ShowGoldTooltip(self) end)
     moneyHitbox:SetScript("OnLeave", function() HideGoldTooltip() end)
-    moneyHitbox:SetScript("OnMouseDown", function(self, button)
-        if not GoldLedger.IsTracking() then return end
-        if button == "RightButton" and IsControlKeyDown() then
-            ResetAllGoldData(); HideGoldTooltip(); return
-        end
-    end)
 
     -- Top-edge separator (1px physical pixel)
     local PP = EUI and EUI.PP
@@ -404,7 +397,7 @@ local function PaintCurrency(M, fs, icon, quantity, cID, live)
     local keep = counting and same and fs._mQ == quantity
     -- Another currency, a rebuild or a secret amount ends a count on its own value
     if counting and not keep and not (same and live) then M.Settle(fs) end
-    local pre = "|T" .. tostring(icon) .. ":17:17:0:0:64:64:5:59:5:59|t "
+    local pre = "|T" .. tostring(icon) .. ":17:17:0:1:64:64:5:59:5:59|t "
     fs:SetText(pre .. quantity)
     local w = fs:GetStringWidth()
     fs._mPre = pre
@@ -428,6 +421,42 @@ local function PaintCurrency(M, fs, icon, quantity, cID, live)
 end
 
 -- live: a currency update (CURRENCY_DISPLAY_UPDATE), where a gain may count up
+-- the equipped bags by type: { key, label, icon, free, total }, normal bags
+-- first. key is the bag item's "class.subclass" ("1.0": normal, the backpack too)
+local GetInstant = C_Item.GetItemInfoInstant
+function ns.FreeSlotTypes()
+    local list, byKey = {}, {}
+    local last = NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4
+    for bag = 0, last do
+        local total = C_Container.GetContainerNumSlots(bag) or 0
+        if total > 0 then
+            local key, label, icon = "1.0", EllesmereUI.L("Bags"), 133633
+            if bag > 0 then
+                local inv = C_Container.ContainerIDToInventoryID(bag)
+                local link = inv and GetInventoryItemLink("player", inv)
+                local _, _, subType, _, tex, classID, subClassID
+                if link then _, _, subType, _, tex, classID, subClassID = GetInstant(link) end
+                if classID and not (classID == 1 and subClassID == 0) then
+                    key, label, icon = classID .. "." .. subClassID, subType, tex
+                end
+            end
+            local t = byKey[key]
+            if not t then
+                t = { key = key, label = label, icon = icon, free = 0, total = 0 }
+                byKey[key] = t
+                list[#list + 1] = t
+            end
+            t.free = t.free + (C_Container.GetContainerNumFreeSlots(bag) or 0)
+            t.total = t.total + total
+        end
+    end
+    table.sort(list, function(a, b)
+        if (a.key == "1.0") ~= (b.key == "1.0") then return a.key == "1.0" end
+        return a.key < b.key
+    end)
+    return list
+end
+
 local function UpdateCurrencyDisplays(footerWidth, live)
     local pool = EUI_Bags._currencyPool
     if not pool or not EUI_Bags.Footer then return FOOTER_H end
@@ -440,6 +469,8 @@ local function UpdateCurrencyDisplays(footerWidth, live)
     -- Build tracked list from internal order table (decoupled from Blizzard)
     local tracked = {}
     local orderDB = CurrencyOrder()
+    -- an alt's bags: the same currencies, with that alt's saved amounts
+    local altQty = ns.OfflineAltFooter and ns.OfflineAltFooter()
     if orderDB and C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo then
         for cID, order in pairs(orderDB) do
             if type(order) == "number" then
@@ -477,6 +508,7 @@ local function UpdateCurrencyDisplays(footerWidth, live)
     local topPad = 7
     local coinBox = footer._coinBox
     local leftOffset = coinBox and 5 or 10
+    if ns.SyncVisibilityButton then ns.SyncVisibilityButton() end
     local rightMargin = 180
     footerWidth = footerWidth or footer:GetWidth() or EUI_Bags:GetWidth() or 0
     if footerWidth <= 0 then footerWidth = EUI_Bags:GetWidth() or 400 end
@@ -485,19 +517,66 @@ local function UpdateCurrencyDisplays(footerWidth, live)
     local currentX = leftOffset
     local currencyLayout = {}
 
+    -- free slots by bag type (bagFreeSlots, by type key), ahead of the
+    -- currencies. not on an alt's bags: theirs aren't known
+    local freeShown = BP().bagFreeSlots
+    local freePool = pool.free
+    if freePool then for _, d in ipairs(freePool) do d:Hide(); d._hb:Hide() end end
+    if freeShown and not altQty then
+        if not freePool then freePool = {}; pool.free = freePool end
+        local n = 0
+        for _, t in ipairs(ns.FreeSlotTypes()) do
+            if freeShown[t.key] then
+                n = n + 1
+                local d = freePool[n]
+                if not d then
+                    d = footer:CreateFontString(nil, "OVERLAY")
+                    SetBagFont(d, 11)
+                    d:SetTextColor(1, 1, 1)
+                    local hb = CreateFrame("Frame", nil, footer)
+                    hb:SetFrameLevel(footer:GetFrameLevel() + 5)
+                    hb:EnableMouse(true)
+                    hb:SetAllPoints(d)
+                    hb:SetScript("OnEnter", function(self)
+                        EUI.ShowWidgetTooltip(self, self._label .. "\n|cffb3b3b3"
+                            .. EllesmereUI.Lf("%1$d of %2$d slots free", self._free, self._total) .. "|r")
+                    end)
+                    hb:SetScript("OnLeave", function() EUI.HideWidgetTooltip() end)
+                    d._hb = hb
+                    freePool[n] = d
+                end
+                d:SetText("|T" .. tostring(t.icon) .. ":17:17:0:1:64:64:5:59:5:59|t " .. t.free)
+                d._hb._label, d._hb._free, d._hb._total = t.label, t.free, t.total
+                local w = d:GetStringWidth() + padding
+                if currentX + w > leftOffset + availableWidth and currentX > leftOffset then
+                    currentRow = currentRow + 1
+                    currentX = leftOffset
+                end
+                currencyLayout[#currencyLayout + 1] = { fs = d, row = currentRow, x = currentX }
+                currentX = currentX + w
+            end
+        end
+    end
+
     for i, info in ipairs(tracked) do
         local display = pool.displays[i]
         local fullInfo = C_CurrencyInfo.GetCurrencyInfo(info.currencyTypesID)
         local icon = fullInfo and fullInfo.iconFileID or info.iconFileID
         local quantity = fullInfo and fullInfo.quantity or 0
         local discovered = fullInfo and fullInfo.discovered
+        if altQty then
+            -- an amount the alt never saved shows as "?"
+            quantity = altQty[info.currencyTypesID] or "?"
+            discovered = nil
+        end
         local name = fullInfo and fullInfo.name or ""
         if icon and (discovered ~= false) then
             local itemWidth
             if M then
                 itemWidth = PaintCurrency(M, display, icon, quantity, info.currencyTypesID, live) + padding
             else
-                display:SetText("|T" .. tostring(icon) .. ":17:17:0:0:64:64:5:59:5:59|t " .. quantity)
+                -- the icon up a pixel, level with the numbers
+                display:SetText("|T" .. tostring(icon) .. ":17:17:0:1:64:64:5:59:5:59|t " .. quantity)
                 itemWidth = display:GetStringWidth() + padding
             end
             if currentX + itemWidth > leftOffset + availableWidth and currentX > leftOffset then
@@ -518,23 +597,28 @@ local function UpdateCurrencyDisplays(footerWidth, live)
     )
 
     for _, layout in ipairs(currencyLayout) do
-        local display = pool.displays[layout.idx]
+        local display = layout.fs or pool.displays[layout.idx]
         display:ClearAllPoints()
         local rowFromBottom = numRows - 1 - layout.row
         local yPos = rowFromBottom * (rowHeight + rowGap)
         if coinBox then
             display:SetPoint("LEFT", coinBox, "LEFT", layout.x, yPos)
         else
-            display:SetPoint("BOTTOMLEFT", footer, "BOTTOMLEFT", layout.x, bottomPad + yPos)
+            -- a pixel down: the font's line box sits its glyphs above its middle
+            display:SetPoint("LEFT", footer, "BOTTOMLEFT", layout.x, ROW_MID - 1 + yPos)
         end
         display:Show()
 
-        local hb = pool.hitboxes[layout.idx]
-        hb:ClearAllPoints()
-        hb:SetPoint("TOPLEFT", display, "TOPLEFT", 0, 2)
-        hb:SetPoint("BOTTOMRIGHT", display, "BOTTOMRIGHT", 0, -2)
-        hb._currencyID = layout.currencyID
-        hb:Show()
+        if layout.fs then
+            display._hb:Show()
+        else
+            local hb = pool.hitboxes[layout.idx]
+            hb:ClearAllPoints()
+            hb:SetPoint("TOPLEFT", display, "TOPLEFT", 0, 2)
+            hb:SetPoint("BOTTOMRIGHT", display, "BOTTOMRIGHT", 0, -2)
+            hb._currencyID = layout.currencyID
+            hb:Show()
+        end
     end
 
     footer:SetHeight(footerHeight)
